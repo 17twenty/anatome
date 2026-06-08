@@ -3,6 +3,7 @@ module github.com/17twenty/anatome
 go 1.25.3
 
 require (
+	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/gorilla/mux v1.8.1
 	golang.org/x/crypto v0.31.0
 	golang.org/x/image v0.31.0

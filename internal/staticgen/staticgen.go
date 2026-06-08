@@ -9,9 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/gif"
-	"image/jpeg"
-	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,8 +17,7 @@ import (
 	"time"
 
 	"github.com/17twenty/anatome/internal/config"
-	"golang.org/x/image/draw"
-	"golang.org/x/image/webp"
+	"github.com/17twenty/anatome/internal/media"
 )
 
 const manifestFilename = "anatome-static-manifest.json"
@@ -46,12 +42,13 @@ type ManifestAlbum struct {
 
 // photoInfo holds info about one source photo.
 type photoInfo struct {
-	id      string // stable ID derived from relative path hash
-	srcPath string // absolute path to source file
-	relPath string // relative path within source folder
-	ext     string // lowercase extension including dot
-	width   int
-	height  int
+	id        string // stable ID derived from relative path hash
+	srcPath   string // absolute path to source file
+	relPath   string // relative path within source folder
+	ext       string // lowercase extension including dot
+	width     int    // oriented display width (px)
+	height    int    // oriented display height (px)
+	dlFormat  string // download derivative format: "png" or "jpg"
 }
 
 // Run executes the static generation command.
@@ -114,6 +111,7 @@ func Run(cfg *config.StaticConfig) error {
 		filepath.Join(mediaOutDir, "thumb"),
 		filepath.Join(mediaOutDir, "display"),
 		filepath.Join(mediaOutDir, "large"),
+		filepath.Join(mediaOutDir, "download"),
 		filepath.Join(outPath, "assets"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -121,15 +119,15 @@ func Run(cfg *config.StaticConfig) error {
 		}
 	}
 
-	// Generate derivatives for each photo.
+	// Generate derivatives for each photo via the shared media pipeline.
 	fmt.Printf("Processing %d photos…\n", len(photos))
 	for i, p := range photos {
 		fmt.Printf("  [%d/%d] %s\n", i+1, len(photos), p.relPath)
-		if err := generateDerivatives(p, mediaOutDir); err != nil {
+		updated, err := generateDerivatives(p, mediaOutDir)
+		if err != nil {
 			return fmt.Errorf("generate derivatives for %q: %w", p.relPath, err)
 		}
-		// Store decoded dimensions back.
-		photos[i] = p
+		photos[i] = updated
 	}
 
 	// Write CSS and JS assets.
@@ -233,89 +231,53 @@ func sourceFingerprint(photos []photoInfo) string {
 	return fmt.Sprintf("%x", h.Sum(nil)[:8])
 }
 
-// generateDerivatives creates thumb/display/large WebP derivatives.
-func generateDerivatives(p photoInfo, mediaOutDir string) error {
-	src, err := openImage(p.srcPath, p.ext)
+// generateDerivatives runs the shared media pipeline to produce auto-oriented,
+// metadata-free WebP display derivatives (thumb/display/large) plus a
+// PNG/JPEG download derivative matching the original's type. It returns an
+// updated photoInfo carrying the oriented dimensions and download format.
+func generateDerivatives(p photoInfo, mediaOutDir string) (photoInfo, error) {
+	info, err := media.DecodeFile(p.srcPath)
 	if err != nil {
-		return err
+		return p, err
 	}
 
-	sizes := []struct {
-		name    string
-		longest int
-	}{
-		{"thumb", 480},
-		{"display", 1600},
-		{"large", 2560},
-	}
-
-	for _, s := range sizes {
-		out := filepath.Join(mediaOutDir, s.name, p.id+".jpg")
-		if err := resizeAndSave(src, out, s.longest); err != nil {
-			return fmt.Errorf("resize %s: %w", s.name, err)
+	// Display derivatives (WebP).
+	for _, s := range media.DisplaySizes {
+		out := filepath.Join(mediaOutDir, string(s.Name), p.id+".webp")
+		resized := media.ResizeToLongest(info.Image, s.Longest)
+		if err := writeWebP(out, resized); err != nil {
+			return p, fmt.Errorf("write %s: %w", s.Name, err)
 		}
 	}
-	return nil
+
+	// Download derivative (PNG/JPEG matching original), at full oriented size.
+	dlOut := filepath.Join(mediaOutDir, "download", p.id+"."+info.DownloadFormat)
+	if err := writeDownload(dlOut, info.Image, info.DownloadFormat); err != nil {
+		return p, fmt.Errorf("write download: %w", err)
+	}
+
+	p.width = info.Width
+	p.height = info.Height
+	p.dlFormat = info.DownloadFormat
+	return p, nil
 }
 
-// openImage decodes a source image file.
-func openImage(path, ext string) (image.Image, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	switch ext {
-	case ".jpg", ".jpeg":
-		return jpeg.Decode(f)
-	case ".png":
-		return png.Decode(f)
-	case ".gif":
-		return gif.Decode(f)
-	case ".webp":
-		return webp.Decode(f)
-	default:
-		// Try generic decode.
-		img, _, err := image.Decode(f)
-		return img, err
-	}
-}
-
-// resizeAndSave resizes img so its longest edge is at most maxLongest, then
-// saves it as a JPEG.
-func resizeAndSave(src image.Image, outPath string, maxLongest int) error {
-	bounds := src.Bounds()
-	w, h := bounds.Max.X, bounds.Max.Y
-
-	// Compute new dimensions maintaining aspect ratio.
-	nw, nh := w, h
-	if w > maxLongest || h > maxLongest {
-		if w >= h {
-			nw = maxLongest
-			nh = h * maxLongest / w
-		} else {
-			nh = maxLongest
-			nw = w * maxLongest / h
-		}
-	}
-	if nw == 0 {
-		nw = 1
-	}
-	if nh == 0 {
-		nh = 1
-	}
-
-	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	draw.BiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
-
+func writeWebP(outPath string, img image.Image) error {
 	f, err := os.Create(outPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	return media.EncodeWebP(f, img)
+}
 
-	return jpeg.Encode(f, dst, &jpeg.Options{Quality: 85})
+func writeDownload(outPath string, img image.Image, format string) error {
+	f, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return media.EncodeDownload(f, img, format)
 }
 
 // loadManifest reads the manifest from the output path, or returns an empty one.
@@ -424,18 +386,24 @@ func writeAlbumPage(cfg *config.StaticConfig, slug, basePath string, photos []ph
 `, htmlEscape(cfg.Date), len(photos)))
 
 	for i, p := range photos {
-		thumbURL := fmt.Sprintf("%s/media/%s/thumb/%s.jpg", basePath, slug, p.id)
-		displayURL := fmt.Sprintf("%s/media/%s/display/%s.jpg", basePath, slug, p.id)
-		sb.WriteString(fmt.Sprintf(`  <div class="photo-item" data-index="%d">
+		thumbURL := fmt.Sprintf("%s/media/%s/thumb/%s.webp", basePath, slug, p.id)
+		displayURL := fmt.Sprintf("%s/media/%s/display/%s.webp", basePath, slug, p.id)
+		largeURL := fmt.Sprintf("%s/media/%s/large/%s.webp", basePath, slug, p.id)
+		downloadURL := fmt.Sprintf("%s/media/%s/download/%s.%s", basePath, slug, p.id, p.dlFormat)
+		sb.WriteString(fmt.Sprintf(`  <div class="photo-item" data-index="%d" data-download="%s">
     <img
       class="photo-thumb"
       src="%s"
+      srcset="%s 480w, %s 1600w, %s 2560w"
+      sizes="(max-width: 600px) 50vw, 33vw"
       data-display="%s"
+      width="%d"
+      height="%d"
       alt=""
       loading="lazy"
     />
   </div>
-`, i, thumbURL, displayURL))
+`, i, downloadURL, thumbURL, thumbURL, displayURL, largeURL, displayURL, p.width, p.height))
 	}
 
 	sb.WriteString(`</div>
@@ -446,6 +414,8 @@ func writeAlbumPage(cfg *config.StaticConfig, slug, basePath string, photos []ph
   <button class="lightbox-close" id="lb-close" aria-label="Close">✕</button>
   <button class="lightbox-prev"  id="lb-prev"  aria-label="Previous">‹</button>
   <button class="lightbox-next"  id="lb-next"  aria-label="Next">›</button>
+  <a class="lightbox-download" id="lb-download" href="" download aria-label="Download">⤓</a>
+  <button class="lightbox-copy" id="lb-copy" aria-label="Copy to clipboard">⧉</button>
   <div class="lightbox-inner">
     <img class="lightbox-img" id="lb-img" src="" alt="" />
   </div>

@@ -125,7 +125,9 @@ body {
 
 .lightbox-close,
 .lightbox-prev,
-.lightbox-next {
+.lightbox-next,
+.lightbox-download,
+.lightbox-copy {
   position: fixed;
   background: rgba(255,255,255,.12);
   border: none;
@@ -135,15 +137,21 @@ body {
   border-radius: 50%;
   width: 44px; height: 44px;
   display: flex; align-items: center; justify-content: center;
+  text-decoration: none;
   transition: background .15s;
 }
 .lightbox-close:hover,
 .lightbox-prev:hover,
-.lightbox-next:hover { background: rgba(255,255,255,.25); }
+.lightbox-next:hover,
+.lightbox-download:hover,
+.lightbox-copy:hover { background: rgba(255,255,255,.25); }
 
 .lightbox-close { top: 1rem; right: 1rem; }
 .lightbox-prev  { left: 1rem; top: 50%; transform: translateY(-50%); }
 .lightbox-next  { right: 1rem; top: 50%; transform: translateY(-50%); }
+.lightbox-download { top: 1rem; left: 1rem; }
+.lightbox-copy     { top: 1rem; left: 4rem; }
+.lightbox-copy.copied { background: rgba(80,200,120,.5); }
 `
 
 // staticJS is the minimal JavaScript for the static gallery (lightbox only).
@@ -156,6 +164,8 @@ const staticJS = `(function () {
   var lbClose   = document.getElementById('lb-close');
   var lbPrev    = document.getElementById('lb-prev');
   var lbNext    = document.getElementById('lb-next');
+  var lbDownload= document.getElementById('lb-download');
+  var lbCopy    = document.getElementById('lb-copy');
   var photoGrid = document.getElementById('photo-grid');
 
   if (!lightbox || !photoGrid) return;
@@ -167,9 +177,11 @@ const staticJS = `(function () {
     if (index < 0) index = photos.length - 1;
     if (index >= photos.length) index = 0;
     current = index;
-    var img = photos[index].querySelector('img');
+    var item = photos[index];
+    var img = item.querySelector('img');
     lbImg.src = img.dataset.display || img.src;
     lbImg.alt = img.alt;
+    if (lbDownload) lbDownload.href = item.dataset.download || '';
     lightbox.hidden = false;
     document.body.style.overflow = 'hidden';
   }
@@ -187,6 +199,22 @@ const staticJS = `(function () {
   lbClose.addEventListener('click', close);
   lbPrev.addEventListener('click',  function () { show(current - 1); });
   lbNext.addEventListener('click',  function () { show(current + 1); });
+
+  // Copy the current image to the clipboard as a PNG/JPEG blob.
+  if (lbCopy) {
+    lbCopy.addEventListener('click', function () {
+      var url = photos[current].dataset.download;
+      if (!url || !navigator.clipboard || !window.ClipboardItem) return;
+      fetch(url).then(function (r) { return r.blob(); }).then(function (blob) {
+        var item = {};
+        item[blob.type || 'image/png'] = blob;
+        return navigator.clipboard.write([new ClipboardItem(item)]);
+      }).then(function () {
+        lbCopy.classList.add('copied');
+        setTimeout(function () { lbCopy.classList.remove('copied'); }, 1200);
+      }).catch(function () {});
+    });
+  }
 
   document.addEventListener('keydown', function (e) {
     if (lightbox.hidden) return;
