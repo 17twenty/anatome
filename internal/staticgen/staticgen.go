@@ -35,23 +35,23 @@ type Manifest struct {
 
 // ManifestAlbum holds metadata about one generated album.
 type ManifestAlbum struct {
-	Slug                 string    `json:"slug"`
-	Title                string    `json:"title"`
-	Date                 string    `json:"date"`
-	Description          string    `json:"description"`
-	SourcePathFingerprint string   `json:"source_path_fingerprint"`
-	PhotoCount           int       `json:"photo_count"`
-	GeneratedAt          time.Time `json:"generated_at"`
+	Slug                  string    `json:"slug"`
+	Title                 string    `json:"title"`
+	Date                  string    `json:"date"`
+	Description           string    `json:"description"`
+	SourcePathFingerprint string    `json:"source_path_fingerprint"`
+	PhotoCount            int       `json:"photo_count"`
+	GeneratedAt           time.Time `json:"generated_at"`
 }
 
 // photoInfo holds info about one source photo.
 type photoInfo struct {
-	id       string // stable ID derived from relative path hash
-	srcPath  string // absolute path to source file
-	relPath  string // relative path within source folder
-	ext      string // lowercase extension including dot
-	width    int
-	height   int
+	id      string // stable ID derived from relative path hash
+	srcPath string // absolute path to source file
+	relPath string // relative path within source folder
+	ext     string // lowercase extension including dot
+	width   int
+	height  int
 }
 
 // Run executes the static generation command.
@@ -145,13 +145,13 @@ func Run(cfg *config.StaticConfig) error {
 
 	// Update manifest.
 	entry := ManifestAlbum{
-		Slug:                 slug,
-		Title:                cfg.Album,
-		Date:                 cfg.Date,
-		Description:          cfg.Description,
+		Slug:                  slug,
+		Title:                 cfg.Album,
+		Date:                  cfg.Date,
+		Description:           cfg.Description,
 		SourcePathFingerprint: fingerprint,
-		PhotoCount:           len(photos),
-		GeneratedAt:          time.Now().UTC(),
+		PhotoCount:            len(photos),
+		GeneratedAt:           time.Now().UTC(),
 	}
 	if existingIdx >= 0 {
 		manifest.Albums[existingIdx] = entry

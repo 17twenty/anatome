@@ -1324,19 +1324,19 @@ Acceptance:
 - [x] Static generation works without SQLite.
 - [x] Re-running with a different album adds it to the static index.
 
-### Milestone 3: Setup and auth
+### Milestone 3: Setup and auth ✅
 
-- First-run setup.
-- User table.
-- Session auth.
-- Login/logout.
-- Slug validation.
+- [x] First-run setup.
+- [x] User table.
+- [x] Session auth.
+- [x] Login/logout.
+- [x] Slug validation.
 
 Acceptance:
 
-- First admin can be created.
-- Setup route disabled afterward.
-- Login persists session.
+- [x] First admin can be created.
+- [x] Setup route disabled afterward (returns 403 once an admin exists).
+- [x] Login persists session.
 
 ### Milestone 4: Albums and uploads
 
@@ -1430,9 +1430,9 @@ Acceptance:
 - `cmd/anatome/main.go`: explicit `serve` / `static` subcommand dispatch, no ambiguity.
 - `internal/config`: separate `ParseServeFlags` / `ParseStaticFlags` so `static --help` never touches DB code.
 - `internal/db`: SQLite open using `modernc.org/sqlite` (cznic driver), embedded SQL migrations in `internal/db/migrations/`, WAL mode, foreign keys enabled.
-- `internal/httpserver`: Gorilla Mux server, `/healthz` returning `{"status":"ok"}`, graceful SIGTERM shutdown, embedded SPA handler serving `frontend/` dir.
+- `internal/httpserver`: Gorilla Mux server, `/healthz` returning `{"status":"ok"}`, graceful SIGTERM shutdown, embedded SPA handler serving `frontend/` dir. **Verified** via smoke test (healthz 200, SPA root HTML, db+media dirs auto-created).
 - `Taskfile.yml`: all required tasks present (`dev`, `dev:web`, `dev:server`, `static:sample`, `test`, `build:web`, `build`, `build:fast`, `clean`).
-- `go.mod`: `gorilla/mux v1.8.1`, `modernc.org/sqlite v1.48.1`, `golang.org/x/image v0.31.0`.
+- `go.mod`: `gorilla/mux v1.8.1`, `modernc.org/sqlite v1.48.1`, `golang.org/x/image v0.31.0`, `golang.org/x/crypto v0.31.0`.
 
 **Milestone 2 — Static generation MVP** (iteration 1)
 - `internal/staticgen/staticgen.go`: full implementation of `anatome static`.
@@ -1441,39 +1441,43 @@ Acceptance:
   - Writes `index.html` (landing), `albums/{slug}/index.html` (album page with masonry grid + lightbox).
   - Writes `assets/anatome.css` and `assets/anatome.js` (lightbox only, zero `/api/v1` calls).
   - Writes `anatome-static-manifest.json` tracking all generated albums.
-  - Re-run adds albums; duplicate slug without `--force` returns error.
-  - `--force` overwrites existing album.
-  - `--clean` removes old files for target album before regenerating.
-- `internal/staticgen/assets.go`: CSS design tokens + minimal lightbox JS.
-- `internal/staticgen/staticgen_test.go`: tests for output structure, manifest, no-api-v1, duplicate protection, second-album add.
-- `testdata/sample-album/`: 5 sample JPEG images for `task static:sample`.
-- `task static:sample` verified to produce correct output including manifest.
+  - Re-run adds albums; duplicate slug without `--force` returns error; `--force` overwrites; `--clean` removes old files first.
+- `internal/staticgen/staticgen_test.go`: tests for output structure, manifest, no-api-v1, duplicate protection, second-album add. **Tests now generate valid JPEGs via stdlib (previous hardcoded bytes were invalid).**
+
+**Milestone 3 — Setup and auth** (iteration 2) ✅ **Verified via Go tests + live smoke test**
+- `internal/auth`: bcrypt password hashing, SHA-256 token hashing, crypto-random tokens, slug validation (3-40 chars, `a-z0-9-`, reserved-slug blocklist). Unit tested.
+- `internal/store`: `users`, `sessions`, `settings` accessors — create/lookup user, session create/lookup-by-token/delete, settings upsert, admin-exists / slug-taken / email-taken checks. Opaque IDs (`usr_…`, `ses_…`).
+- `internal/api`: JSON handlers + middleware:
+  - `GET /api/v1/setup` → `{"setup_needed":bool}`.
+  - `POST /api/v1/setup` → create admin, persist site settings, auto-login; 403 once admin exists.
+  - `POST /api/v1/session` (login), `DELETE /api/v1/session` (logout).
+  - `GET /api/v1/users/me` (current user).
+  - `GET /api/v1/slug-check?slug=` (availability + reason).
+  - `Authenticate` middleware loads user from session cookie into context; `RequireAuth` rejects anon.
+  - Session cookies: HttpOnly, SameSite=Lax, Secure when base-url is HTTPS, 30-day TTL, token stored only as hash.
+- `internal/httpserver`: wires API routes + `csrfMiddleware` (same-origin Origin/Referer check on mutating requests; allows non-browser clients with no Origin).
+- `internal/api/api_test.go`: setup flow, validation, login+me, slug-check. All passing.
 
 ### ⏳ Remaining (by milestone priority)
 
-**Milestone 3 — Setup and auth** (next)
-- First-run `/setup` page: site name, admin name/email/password/slug.
-- `users` and `sessions` tables (schema exists; handlers needed).
-- Session cookie auth (HTTP-only, Secure when HTTPS, SameSite=Lax).
-- Login/logout API + frontend pages.
-- Slug validation endpoint `/api/v1/slug-check`.
-- `/setup` disabled after first admin exists.
-
-**Milestone 4 — Albums and uploads**
-- Album CRUD API + React pages.
-- Photo upload with derivative generation (reuse staticgen resize logic).
-- Album grid page with masonry layout.
-- Visibility access checks.
+**Milestone 4 — Albums and uploads** (next)
+- Album CRUD API (`/api/v1/albums`, `/api/v1/albums/{id}`) + access checks per visibility.
+- Multi-file photo upload (`/api/v1/albums/{id}/photos`) with derivative generation — reuse `staticgen` resize logic (extract shared `internal/media` helper).
+- Protected media routes that enforce album visibility.
+- Album grid page (React) with masonry layout.
 
 **Milestone 5 — Invites and signup**
 **Milestone 6 — Comments and reactions**
 **Milestone 7 — Popular and polish**
 
+**Cross-cutting still pending:** React frontend (currently a placeholder `index.html`); only the embedded SPA shell exists. Frontend pages for `/setup`, `/login`, album views are not yet built — the API is ready for them.
+
 ### 🔜 Single best next step
 
-**Implement Milestone 3:** first-run setup endpoint and session auth. This unlocks all album/upload/invite work. Start with:
-1. `POST /api/v1/setup` — create admin user, store in DB, return session.
-2. `GET /api/v1/setup` — return `{"setup_needed": true/false}`.
-3. `POST /api/v1/session` (login), `DELETE /api/v1/session` (logout).
-4. Session middleware that injects user into request context.
-5. React pages: `/setup`, `/login`.
+**Implement Milestone 4 album CRUD + uploads.** Concretely:
+1. Extract image resize logic from `internal/staticgen` into a shared `internal/media` package (thumb/display/large).
+2. `internal/store`: add album + photo accessors (create/get/list/delete, access list).
+3. `internal/api`: album CRUD handlers with visibility-based access checks (admin always; non-admin only if `allow_user_albums=true`).
+4. Upload handler: validate MIME by sniffing, store original under media path, generate derivatives, strip GPS EXIF.
+5. Protected media route `/api/v1/photos/{id}/{size}` enforcing visibility.
+6. Tests for album creation, access control, and upload.

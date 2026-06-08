@@ -10,13 +10,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
 
+	"github.com/17twenty/anatome/internal/api"
 	"github.com/17twenty/anatome/internal/config"
 	"github.com/17twenty/anatome/internal/db"
+	"github.com/17twenty/anatome/internal/store"
 )
 
 //go:embed frontend
@@ -76,16 +79,81 @@ func buildRouter(cfg *config.ServeConfig, database *sql.DB) *mux.Router {
 	// Health check — no auth required.
 	r.HandleFunc("/healthz", handleHealthz).Methods(http.MethodGet)
 
-	// API routes under /api/v1/ — populated in later milestones.
-	api := r.PathPrefix("/api/v1").Subrouter()
-	_ = api
-	_ = database
-	_ = cfg
+	// API dependencies.
+	st := store.New(database)
+	secure := strings.HasPrefix(strings.ToLower(cfg.BaseURL), "https://")
+	apiSrv := api.New(st, cfg.BaseURL, secure)
+
+	// API routes under /api/v1/.
+	apiRouter := r.PathPrefix("/api/v1").Subrouter()
+	// Load the current user (if any) on every API request.
+	apiRouter.Use(apiSrv.Authenticate)
+	// CSRF protection for cookie-auth mutating browser requests.
+	apiRouter.Use(csrfMiddleware)
+
+	// Setup.
+	apiRouter.HandleFunc("/setup", apiSrv.HandleSetupStatus).Methods(http.MethodGet)
+	apiRouter.HandleFunc("/setup", apiSrv.HandleSetup).Methods(http.MethodPost)
+
+	// Session.
+	apiRouter.HandleFunc("/session", apiSrv.HandleLogin).Methods(http.MethodPost)
+	apiRouter.HandleFunc("/session", apiSrv.HandleLogout).Methods(http.MethodDelete)
+
+	// Current user.
+	apiRouter.HandleFunc("/users/me", apiSrv.HandleMe).Methods(http.MethodGet)
+
+	// Slug availability.
+	apiRouter.HandleFunc("/slug-check", apiSrv.HandleSlugCheck).Methods(http.MethodGet)
 
 	// Serve the embedded React SPA for all non-API routes.
 	r.PathPrefix("/").Handler(newSPAHandler())
 
 	return r
+}
+
+// csrfMiddleware enforces a same-origin check for state-changing API requests.
+// For cookie-authenticated browser calls, mutating requests (POST/PUT/PATCH/
+// DELETE) must send an Origin or Referer header matching the request host. This
+// is a lightweight defence; a token-based scheme can layer on later.
+func csrfMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !sameOrigin(r) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]map[string]string{
+				"error": {"code": "csrf", "message": "Cross-origin request rejected."},
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// sameOrigin checks that the Origin/Referer header host matches the request
+// host. Requests with no Origin and no Referer (e.g. curl, native API clients)
+// are allowed because they are not subject to browser CSRF.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		origin = r.Header.Get("Referer")
+	}
+	if origin == "" {
+		return true
+	}
+	// Strip scheme.
+	if i := strings.Index(origin, "://"); i >= 0 {
+		origin = origin[i+3:]
+	}
+	// Strip path.
+	if i := strings.IndexByte(origin, '/'); i >= 0 {
+		origin = origin[:i]
+	}
+	return origin == r.Host
 }
 
 func handleHealthz(w http.ResponseWriter, r *http.Request) {
