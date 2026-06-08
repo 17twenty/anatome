@@ -1,0 +1,28 @@
+# Build artifacts
+bin/
+embedded/dist/
+internal/httpserver/frontend/
+
+# Generated static output
+dist/
+dist-static/
+
+# Local data (SQLite db, media)
+data/
+
+# Go workspace
+vendor/
+*.test
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temporary
+/tmp/

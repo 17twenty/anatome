@@ -1,0 +1,62 @@
+version: '3'
+
+tasks:
+  dev:
+    desc: Run backend and frontend in dev mode
+    deps: [dev:web, dev:server]
+
+  dev:web:
+    desc: Start the Vite frontend dev server
+    dir: web
+    cmds:
+      - npm install
+      - npm run dev
+
+  dev:server:
+    desc: Run the Go backend in dev mode
+    cmds:
+      - go run ./cmd/anatome serve --dev --db ./data/anatome.sqlite --media ./data/media
+
+  static:sample:
+    desc: Generate a sample static album into ./dist-static
+    cmds:
+      - go run ./cmd/anatome static --album "Sample Album" --date "2026-01-01" --path ./testdata/sample-album --output-path ./dist-static --force
+
+  test:
+    desc: Run all Go and frontend tests
+    cmds:
+      - go test ./...
+      # Uncomment when web/ has tests:
+      # - cd web && npm test -- --run
+
+  build:web:
+    desc: Build the React frontend and copy into embedded/dist
+    dir: web
+    cmds:
+      - npm install
+      - npm run build
+      - rm -rf ../embedded/dist
+      - mkdir -p ../embedded/dist
+      - cp -R dist/* ../embedded/dist/
+      # Also copy into httpserver frontend dir for embedding
+      - rm -rf ../internal/httpserver/frontend
+      - mkdir -p ../internal/httpserver/frontend
+      - cp -R dist/* ../internal/httpserver/frontend/
+
+  build:
+    desc: Build the Anatome binary (runs build:web first)
+    deps: [build:web]
+    cmds:
+      - mkdir -p bin
+      - go build -o bin/anatome ./cmd/anatome
+
+  build:fast:
+    desc: Build the binary without rebuilding the frontend
+    cmds:
+      - mkdir -p bin
+      - go build -o bin/anatome ./cmd/anatome
+
+  clean:
+    desc: Remove generated build artifacts
+    cmds:
+      - rm -rf bin embedded/dist dist-static
